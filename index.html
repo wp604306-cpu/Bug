@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Safe Consent Stress Test</title>
+  <style>
+    body{font-family:system-ui,Segoe UI,Roboto,Arial;margin:18px;line-height:1.4}
+    .card{border:1px solid #ddd;padding:14px;border-radius:10px;max-width:760px}
+    button{margin:6px 8px 6px 0;padding:8px 12px;border-radius:6px}
+    #log{white-space:pre-wrap;background:#fafafa;padding:8px;margin-top:8px;height:140px;overflow:auto;border:1px solid #eee}
+    label.big{display:block;margin:8px 0}
+  </style>
+</head>
+<body>
+  <h1>Safe Consent Stress Test</h1>
+  <div class="card">
+    <p><strong>Peringatan:</strong> Halaman ini untuk <em>pengujian di perangkat sendiri</em> atau perangkat dengan izin tertulis. Penggunaan tanpa izin dapat melanggar hukum.</p>
+
+    <label class="big"><input type="checkbox" id="consent"> Saya memberi <strong>izin eksplisit</strong> untuk menjalankan tes ini di perangkat saya sendiri.</label>
+
+    <div>
+      <label>Durasi (detik): <input id="duration" type="number" min="1" value="10" style="width:90px"></label>
+      <label style="margin-left:10px">Intensitas (1-10): <input id="intensity" type="number" min="1" max="10" value="6" style="width:70px"></label>
+    </div>
+
+    <div style="margin-top:12px;">
+      <button id="start">Start</button>
+      <button id="stop" disabled>Stop</button>
+      <button id="vm">Rekomendasi VM</button>
+    </div>
+
+    <div id="log"></div>
+  </div>
+
+<script>
+const startBtn = document.getElementById('start');
+const stopBtn = document.getElementById('stop');
+const consent = document.getElementById('consent');
+const log = document.getElementById('log');
+const durationInput = document.getElementById('duration');
+const intensityInput = document.getElementById('intensity');
+
+let worker = null;
+
+function append(s){ log.textContent += s + '\\n'; log.scrollTop = log.scrollHeight; }
+
+startBtn.addEventListener('click', () => {
+  if(!consent.checked){ alert('Centang izin sebelum mulai.'); return; }
+  if(worker){ append('Sudah berjalan.'); return; }
+
+  const duration = Math.max(1, parseInt(durationInput.value) || 10);
+  const intensity = Math.min(10, Math.max(1, parseInt(intensityInput.value) || 5));
+  append(`Memulai tes — durasi ${duration}s, intensitas ${intensity}.`);
+  // buat worker dari Blob (semua dalam 1 file)
+  const workerCode = `
+    let stopRequested = false;
+    self.onmessage = function(e){
+      const d = e.data;
+      if(d.cmd === 'start'){ stopRequested = false; runLoad(d.duration, d.intensity); }
+      else if(d.cmd === 'stop'){ stopRequested = true; }
+    };
+    async function runLoad(durationSec, intensity){
+      const start = Date.now();
+      const end = start + durationSec*1000;
+      const maxInner = Math.max(10000, 20000 * intensity);
+      while(Date.now() < end && !stopRequested){
+        let s = 0;
+        for(let i=0;i<maxInner;i++){
+          s += (Math.sqrt(i*i + 1) % 7);
+          // hindari alokasi besar — operasi deterministik
+        }
+        const elapsed = (Date.now() - start)/1000;
+        const progress = Math.min(100, Math.round((elapsed/durationSec)*100));
+        const load = Math.round((maxInner / (20000*10)) * 100);
+        self.postMessage({type:'progress', progress:progress, load:load});
+        // beri jeda singkat agar internal loop tidak sepenuhnya nonstop
+        await sleep(40);
+        if(stopRequested) break;
+      }
+      if(stopRequested) self.postMessage({type:'stopped'}); else self.postMessage({type:'done', note:'waktu habis'});
+    }
+    function sleep(ms){ return new Promise(r=>setTimeout(r, ms)); }
+  `;
+  const blob = new Blob([workerCode], {type:'application/javascript'});
+  const url = URL.createObjectURL(blob);
+  worker = new Worker(url);
+  worker.onmessage = (e) => {
+    const m = e.data;
+    if(m.type === 'progress') append('Progress: ' + m.progress + '% — indikasi load: ' + m.load + '%');
+    if(m.type === 'done'){ append('Selesai — ' + m.note); cleanup(); }
+    if(m.type === 'stopped'){ append('Dihentikan user.'); cleanup(); }
+  };
+  worker.postMessage({cmd:'start', duration:duration, intensity:intensity});
+  stopBtn.disabled = false;
+});
+
+stopBtn.addEventListener('click', () => {
+  if(worker) worker.postMessage({cmd:'stop'});
+});
+
+document.getElementById('vm').addEventListener('click', () => {
+  alert('Saran: jalankan halaman ini di Virtual Machine (VirtualBox/VMware) atau perangkat cadangan saat menguji.');
+});
+
+function cleanup(){
+  if(worker){ worker.terminate(); worker = null; stopBtn.disabled = true; }
+}
+</script>
+</body>
+      </html>
